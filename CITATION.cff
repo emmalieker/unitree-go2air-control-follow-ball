@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "unitree-go2air-control-follow-ball: the Unitree Go2 Air robot dog follows a coloured ball over Wi-Fi"
+type: software
+authors:
+  - family-names: "Lieker"
+    given-names: "Emma L. D."
+version: 1.6.4
+date-released: 2026-12-13
+license: MIT
+keywords:
+  - unitree
+  - go2
+  - robot dog
+  - quadruped
+  - robotics
+  - webrtc
+  - opencv
+  - ball following
+repository-code: "https://github.com/emmalieker/unitree-go2air-control-follow-ball"

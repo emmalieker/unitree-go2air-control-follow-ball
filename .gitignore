@@ -1,0 +1,15 @@
+logs/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+*.bak
+
+# raw demo video (a GIF would be committed)
+*.mov
+*.MOV
+
+# backups and render output
+*_backup.*
+render_out/
