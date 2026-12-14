@@ -106,6 +106,10 @@ Every command sent is logged with timestamps to `logs/` (git-ignored).
 
 Emma L. D. Lieker, 2026-12-02 (1.6.4: 2026-12-13), version 1.6.4
 
+## Acknowledgements
+
+Thanks to ARAYA Inc., Tokyo, Japan, for letting me use their Unitree Go2 Air to develop and test these scripts.
+
 ## License and citation
 
 [MIT](LICENSE). If you use this in your work, please cite it using [CITATION.cff](CITATION.cff) (GitHub's "Cite this repository" button).
