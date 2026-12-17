@@ -4,7 +4,7 @@ A **Unitree Go2 robot dog** (quadruped) follows a coloured ball that it sees wit
 
 <table><tr>
 <td align="center" valign="top" width="270"><img src="docs/follow_ball_real.gif" width="270" height="480" alt="Real Go2 Air following a blue ball held by a person"><br><sub>Real Go2 Air following a blue ball</sub></td>
-<td align="center" valign="top" width="480"><img src="docs/follow_ball_demo.gif" width="480" height="270" alt="Go2 digital twin following a tennis ball: stands up when it sees the ball, follows, turns, backs up, looks down at the ball on the floor, sits when the ball is gone"><br><sub>Digital twin (MuJoCo) driven by the unchanged script: stands up when it sees the ball, follows, turns, backs up, looks down at the ball on the floor and sits when it is gone. Inset: the script's camera window. Made with <code>docs/make_follow_gif.py</code>.</sub></td>
+<td align="center" valign="top" width="480"><img src="docs/follow_ball_demo.gif" width="480" height="270" alt="Go2 digital twin following a tennis ball: stands up when it sees the ball, follows, turns, backs up, looks down at the ball on the floor, sits when the ball is gone"><br><sub>Digital twin (MuJoCo) driven by the unchanged script: stands up when it sees the ball, follows, turns, backs up, looks down at the ball on the floor and sits when it is gone. Inset: the script's camera window.</sub></td>
 </tr></table>
 
 **How it works.** OpenCV finds the largest *round* blob of the ball's colour (HSV threshold, roundness = blob area ÷ enclosing-circle area). The ball's apparent width, its real diameter and the camera's field of view give a distance estimate. The dog then sends Sport API `Move` commands (forward speed + turn rate) over WebRTC to keep the ball centred and at a set distance. Tilting uses the Sport API `Euler` command (body pitch) and the LED uses the VUI command (`rt/api/vui/request`, api 1007), as in the library's [vui.py example](https://github.com/legion1581/unitree_webrtc_connect/blob/master/examples/go2/data_channel/vui/vui.py). Sitting and standing are *virtual remote-control button presses* on the `rt/wirelesscontroller` topic, the same message the Unitree app sends, so no jailbreak or SDK/EDU access is needed. Connection and video use [unitree_webrtc_connect](https://github.com/legion1581/unitree_webrtc_connect). The controller message format comes from [legion1581/unitree_ui – remote-control.md](https://github.com/legion1581/unitree_ui/blob/main/docs/remote-control.md).
@@ -54,7 +54,7 @@ Keys `0`, `1`, `2`, `t` and the LED are sent even with `DRY_RUN = True`.
 
 ### What the actions look like
 
-Rendered in a MuJoCo digital twin of the Go2: sit and stand from joint motions recorded on a real Go2 Air, tilts from the Sport API <code>Euler</code> command the script sends (tilt GIFs made with <code>docs/render_tilt.py</code>).
+Rendered in a MuJoCo digital twin of the Go2: sit and stand from joint motions recorded on a real Go2 Air, tilts from the Sport API <code>Euler</code> command the script sends.
 
 <table>
 <tr><td align="center"><img src="docs/actions/damping.gif" height="120" alt="Damping (soft e-stop)"><br><code>0</code> Damping (soft e-stop)</td><td align="center"><img src="docs/actions/stand_up.gif" height="120" alt="Stand up / reset"><br><code>1</code> Stand up / reset</td><td align="center"><img src="docs/actions/sit_down.gif" height="120" alt="Sit Down"><br><code>2</code> Sit Down</td></tr>

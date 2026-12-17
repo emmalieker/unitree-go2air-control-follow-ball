@@ -13,3 +13,6 @@ venv/
 # backups and render output
 *_backup.*
 render_out/
+
+# dev-only helper scripts, never published
+Misc/
