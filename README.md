@@ -46,7 +46,8 @@ Seated, seeing the ball for `WAKE_HOLD_S` (1 s) makes it stand up (L2+X) and fol
 | `1` | Reset / Stand up from a fall (L2+X) |
 | `2` | Sit (R1+B); also pauses, `f` resumes |
 | `t` | Tilt test: nose down by `PITCH_DOWN_MAX` for 2 s, then level. If the nose goes **up**, set `PITCH_SIGN = -1` |
-| `c` | Calibrate the colour from the centre box (prints a range to paste into `CUSTOM_HSV`) |
+| `c` | Calibrate the colour from a round object inside the centre box (objects outside the box are ignored; size kept) |
+| `n` | Next object: cycles through the presets, then `"custom"` (the dog stops and sits; the current object is shown on screen) |
 | `q` / Esc | Quit (sends StopMove first) |
 
 Keys `0`, `1`, `2`, `t` and the LED are sent even with `DRY_RUN = True`.
@@ -86,7 +87,7 @@ The script runs unchanged but talks to the simulated dog. Set `DRY_RUN = False` 
 
 Everything is set in the **MASTER VALUES** block at the top of `go2_follow_ball.py`:
 
-- **Object:** `OBJECT = "tennisball"` (default), `"basketball"`, or `"custom"` with your own `CUSTOM_HSV` and `CUSTOM_DIAMETER_M`.
+- **Object:** `OBJECT = "tennisball"` (default), another key of `OBJECT_PRESETS`, or `"custom"` = learn a new object on the fly: the dog sits, you hold any round object about `LEARN_DIST_M` (0.55 m) from the lens inside the centre box (`LEARN_BOX`), and after `LEARN_HOLD_S` (2 s) of steady detection its colour and diameter are locked for this run. A preset line to paste into `OBJECT_PRESETS` is printed. The round object is found without a known colour (k-means colour groups in the box; the round group covering the centre wins). The learned diameter scales with the hold distance (±10 cm gives about ±18 %).
 - **Detection:** `MIN_ROUNDNESS` (0.5), `CAMERA_HFOV_DEG` (78, the effective field of view at the image centre measured on a Go2 Air; the lens is fisheye, so the edges are wider).
 - **Distances:** `MAX_FOLLOW_M`, `STOP_M`, `BACK_M`.
 - **Speeds:** `MAX_FWD` 0.4 m/s, `MAX_BACK` 0.2 m/s, `MAX_YAW` 0.8 rad/s (the script refuses values above its safe range).
@@ -104,7 +105,7 @@ Every command sent is logged with timestamps to `logs/` (git-ignored).
 
 ## Author
 
-Emma L. D. Lieker, 2026-12-02 (1.6.4: 2026-12-13), version 1.6.4
+Emma L. D. Lieker, 2026-12-02 (1.7.0: 2026-12-16), version 1.7.0
 
 ## Acknowledgements
 

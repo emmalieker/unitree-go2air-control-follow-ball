@@ -29,16 +29,26 @@ How it works
      walking it into the person. Lost near the top/bottom edge (LOST_EDGE_Y):
      it keeps tilting that way for LOST_TILT_S before sitting. It always levels out before sitting.
      The pitch SIGN is not documented by Unitree: check with key t and set PITCH_SIGN.
+  8. Objects (v1.7): the name and size of the object it is looking for are shown on screen; key n cycles
+     through OBJECT_PRESETS and "custom" (the dog stops and sits on a switch). "custom" = learn on the fly:
+     the dog sits, you hold any round object about LEARN_DIST_M from the lens inside the centre box, and
+     after LEARN_HOLD_S of steady detection its colour and diameter are locked (this run only; a preset line
+     to paste into OBJECT_PRESETS is printed). Round objects are found without a known colour: the centre
+     box is split into LEARN_CLUSTERS colour groups (k-means, Lab colour), and the group whose blob is
+     round (MIN_ROUNDNESS), covers the box centre and lies inside the box is taken. Key c uses the same
+     search (colour only, size kept), so objects outside the box are never sampled.
   7. LED (v1.6): steady green = ball seen, steady red = ball not seen, flashing red = locked
      (paused with f, or after the e-stop). VUI api 1007; sent even in DRY_RUN.
 
-Object: OBJECT = "tennisball" or "basketball" uses preset colour and size; OBJECT = "custom" uses CUSTOM_HSV and
-CUSTOM_DIAMETER_M. Press c with the ball in the centre box to measure its colour; the range is used
-at once and printed (paste it into CUSTOM_HSV). Hold the ball at a measured 1 m and compare the
-distance shown on screen to check CAMERA_HFOV_DEG.
+Object: OBJECT = a key of OBJECT_PRESETS uses its preset colour and size; OBJECT = "custom" learns a new
+object at the start (see 8). Press c with the ball in the centre box to re-measure its colour; the
+range is used at once and printed. Hold the ball at a measured 1 m and compare the distance shown on
+screen to check CAMERA_HFOV_DEG. Learned diameters scale with the hold distance: +-10 cm at 0.55 m
+gives about +-18 % in diameter and in all distances. Red objects (hue near 0/179) may calibrate poorly.
 
 Keys (video window focused)
-  f = start / pause (starts PAUSED; pausing sits)  c = calibrate colour from the centre box
+  f = start / pause (starts PAUSED; pausing sits)  c = calibrate colour from a round object in the centre box
+  n = next object (presets, then "custom" = learn a new one)
   0 = DAMPING (L2+B, soft e-stop, also pauses)   1 = Reset / Stand up from a fall (L2+X)
   2 = Sit (R1+B, also pauses; f resumes)        t = tilt test (nose DOWN by PITCH_DOWN_MAX for 2 s)
   q / Esc = quit (sends StopMove first)
@@ -54,7 +64,7 @@ Colour detection can lock onto any object of the same colour: keep other objects
 Requires: pip install unitree_webrtc_connect opencv-python numpy
 Run:      python3 go2_follow_ball.py
 
-Author: Emma L. D. Lieker, 2026-12-02 (1.6.4: 2026-12-13), Version 1.6.4
+Author: Emma L. D. Lieker, 2026-12-02 (1.7.0: 2026-12-16), Version 1.7.0
 """
 
 # =============================================================================
@@ -69,16 +79,20 @@ ROBOT_CONNECT  = True           # False = local-camera test, nothing is sent
 DRY_RUN        = False            # True = show commands only; set False to let the dog walk
 
 # --- Object --------------------------------------------------------------------
-OBJECT         = "tennisball"   # "tennisball" / "basketball" (presets) or "custom" (values below). Repo default: "tennisball"
+OBJECT         = "tennisball"   # a preset below, or "custom" (learn on the fly, see LEARN_*); key n cycles. Repo default: "tennisball"
 OBJECT_PRESETS = {              # HSV on OpenCV scale (H 0..179, S/V 0..255); diameter in metres
     "tennisball": {"hsv": ((25, 80, 90), (45, 255, 255)), "diameter_m": 0.067},  # optic yellow, ITF 6.54-6.86 cm
     "basketball": {"hsv": ((5, 120, 70), (20, 255, 255)), "diameter_m": 0.24},    # classic orange, size 7 (~24 cm)
+    "orangeball": {"hsv": ((5, 120, 70), (20, 255, 255)), "diameter_m": 0.3},    # neon orange, (7 cm circumference)
 }
 
 # Custom Object Settings
-CUSTOM_HSV     = ((95, 120, 50), (130, 255, 255))   # blue; measure yours with key c
-CUSTOM_DIAMETER_M = 0.09        # fist-sized ball
-CALIB_BOX      = 0.12           # key c samples a centre box this fraction of the image width
+LEARN_BOX      = 0.35           # centre box (fraction of image width): c and "custom" look only inside it
+LEARN_DIST_M   = 0.55           # "custom": hold the object this far from the lens (arm's length)
+LEARN_HOLD_S   = 2.0            # "custom": steady detection this long -> colour + diameter locked
+LEARN_STABLE   = 0.15           # timer restarts if the diameter changes by more than this fraction...
+LEARN_HUE_TOL  = 8              # ...or the hue by more than this (OpenCV H units, 0..179)
+LEARN_CLUSTERS = 3              # colour groups the box is split into (object + background)
 CALIB_MARGIN   = (10, 60, 60)   # +- H, S, V around the sampled median
 MIN_DIAMETER_PX = 10            # ignore blobs smaller than this
 CAMERA_HFOV_DEG = 78            # centre-effective HFOV (9 cm ball = 5.6% of width at 1 m, 2026-12-01); edges ~103 (fisheye)
@@ -178,18 +192,18 @@ _DT       = 1.0 / SEND_HZ
 _KERNEL   = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
 _WIN      = "Go2 follow ball"
 _GREEN, _RED, _YEL, _WHITE = (0, 200, 0), (0, 0, 255), (0, 200, 255), (255, 255, 255)
-if OBJECT != "custom" and OBJECT not in OBJECT_PRESETS:
-    sys.exit(f'OBJECT must be "custom" or one of {list(OBJECT_PRESETS)}')
-_OBJ_HSV, _OBJ_D = ((CUSTOM_HSV, CUSTOM_DIAMETER_M) if OBJECT == "custom" else
-                    (OBJECT_PRESETS[OBJECT]["hsv"], OBJECT_PRESETS[OBJECT]["diameter_m"]))
-_K_DIST   = _OBJ_D / (2 * math.tan(math.radians(CAMERA_HFOV_DEG) / 2))  # distance = this / (diameter / width)
+_OBJECTS  = list(OBJECT_PRESETS) + ["custom"]                         # order of key n
+if OBJECT not in _OBJECTS:
+    sys.exit(f"OBJECT must be one of {_OBJECTS}")
+_TAN_HALF = math.tan(math.radians(CAMERA_HFOV_DEG) / 2)                 # distance = diameter / (2 * frac * this)
+if not (0.05 <= LEARN_BOX <= 1.0 and LEARN_DIST_M > 0 and LEARN_CLUSTERS >= 2):
+    sys.exit("Need 0.05 <= LEARN_BOX <= 1, LEARN_DIST_M > 0, LEARN_CLUSTERS >= 2")
 if not _DOG_CAM and not isinstance(CAMERA_SOURCE, int):
     sys.exit('CAMERA_SOURCE must be "dog" or a camera number (0, 1, ...)')
 if _DOG_CAM and not ROBOT_CONNECT:
     sys.exit('ROBOT_CONNECT = False needs a local camera (CAMERA_SOURCE = 0, 1, ...)')
 if not (0 < BACK_M < STOP_M < MAX_FOLLOW_M):
     sys.exit("Need 0 < BACK_M < STOP_M < MAX_FOLLOW_M")
-_MIN_FRAC = _K_DIST / MAX_FOLLOW_M                                    # smallest diameter / width that counts
 if not (0 <= PITCH_UP_MAX <= 0.75 and 0 <= PITCH_DOWN_MAX <= 0.75 and PITCH_SIGN in (1, -1)):
     sys.exit("Tilt limits must be within Unitree's Euler range (0..0.75 rad) and PITCH_SIGN +1 or -1")
 if not 499 <= LED_FLASH_MS <= _LED_TIME * 1000:
@@ -198,19 +212,22 @@ if not (0 < MAX_FWD <= 1.0 and 0 <= MAX_BACK <= 0.5 and 0 < MAX_YAW <= 1.5):
     sys.exit("Speed limits out of the script's safe range (MAX_FWD <= 1.0, MAX_BACK <= 0.5, MAX_YAW <= 1.5)")
 
 
-def mask_of(rgb_hsv, lo, hi):
-    m = cv2.inRange(rgb_hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
+def mask_of_bin(m):
     return cv2.morphologyEx(cv2.morphologyEx(m, cv2.MORPH_OPEN, _KERNEL), cv2.MORPH_CLOSE, _KERNEL)
 
 
-def find_ball(img, lo, hi):
+def mask_of(rgb_hsv, lo, hi):
+    return mask_of_bin(cv2.inRange(rgb_hsv, np.array(lo, np.uint8), np.array(hi, np.uint8)))
+
+
+def find_ball(img, lo, hi, min_frac):
     """Largest round, near-enough blob of the colour -> (cx, cy, radius_px, contour, roundness) or None."""
     m = mask_of(cv2.cvtColor(img, cv2.COLOR_BGR2HSV), lo, hi)
     cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     w, best = img.shape[1], None
     for c in sorted(cs, key=cv2.contourArea, reverse=True):
         (x, y), r = cv2.minEnclosingCircle(c)      # works for spiky outlines too
-        if 2 * r < max(MIN_DIAMETER_PX, _MIN_FRAC * w):
+        if 2 * r < max(MIN_DIAMETER_PX, min_frac * w):
             break                                   # sorted by area: the rest are smaller still
         roundness = cv2.contourArea(c) / (math.pi * r * r)
         if roundness >= MIN_ROUNDNESS:
@@ -231,15 +248,48 @@ def command(offset, dist):
     return round(x, 3), round(max(-MAX_YAW, min(MAX_YAW, z)), 3)
 
 
-def calibrate(img):
-    """Median HSV of the centre box -> (lo, hi)."""
+def box_of(img):
+    """Centre box (x0, y0, x1, y1), LEARN_BOX of the image width, square, clipped to the image."""
     h, w = img.shape[:2]
-    b = max(4, int(w * CALIB_BOX / 2))
-    patch = cv2.cvtColor(img[h // 2 - b:h // 2 + b, w // 2 - b:w // 2 + b], cv2.COLOR_BGR2HSV)
-    med = np.median(patch.reshape(-1, 3), axis=0)
+    b = max(4, min(int(w * LEARN_BOX / 2), h // 2))
+    return w // 2 - b, h // 2 - b, w // 2 + b, h // 2 + b
+
+
+def learn_in_box(img):
+    """Round object in the centre box, any colour -> (lo, hi, hue, diameter_frac, cx, cy, r) or None.
+    The box is split into LEARN_CLUSTERS colour groups (k-means in Lab); the group whose blob covers the box
+    centre, is round enough and lies inside the box wins; its own pixels give the HSV range."""
+    x0, y0, x1, y1 = box_of(img)
+    patch = img[y0:y1, x0:x1]
+    lab = cv2.cvtColor(patch, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
+    crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 10, 1.0)
+    _, labels, _ = cv2.kmeans(lab, LEARN_CLUSTERS, None, crit, 2, cv2.KMEANS_PP_CENTERS)
+    labels = labels.reshape(patch.shape[:2])
+    bh, bw = labels.shape
+    best = None
+    for k in range(LEARN_CLUSTERS):
+        m = mask_of_bin((labels == k).astype(np.uint8) * 255)
+        cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for c in cs:
+            (x, y), r = cv2.minEnclosingCircle(c)
+            if (2 * r < MIN_DIAMETER_PX or cv2.pointPolygonTest(c, (bw / 2, bh / 2), False) < 0
+                    or x - r < 1 or y - r < 1 or x + r > bw - 1 or y + r > bh - 1):
+                continue                            # too small, off centre, or touches the box (= background)
+            rnd = cv2.contourArea(c) / (math.pi * r * r)
+            if rnd >= MIN_ROUNDNESS and (best is None or rnd > best[0]):
+                best = (rnd, c, x, y, r, m)
+    if best is None:
+        return None
+    _, c, x, y, r, m = best
+    fill = np.zeros_like(m)
+    cv2.drawContours(fill, [c], -1, 255, -1)
+    px = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)[(fill > 0) & (m > 0)]
+    if len(px) < 20:
+        return None
+    med = np.median(px, axis=0)
     lo = tuple(int(max(0, v - d)) for v, d in zip(med, CALIB_MARGIN))
     hi = tuple(int(min(179 if i == 0 else 255, v + d)) for i, (v, d) in enumerate(zip(med, CALIB_MARGIN)))
-    return lo, hi
+    return lo, hi, float(med[0]), 2 * r / img.shape[1], x0 + x, y0 + y, r
 
 
 def resolve_ip():
@@ -254,7 +304,15 @@ def resolve_ip():
 
 
 def main():
-    lo, hi = _OBJ_HSV
+    obj = {"name": OBJECT, "lo": None, "hi": None, "d": None, "calib": False}
+
+    def set_object(name):
+        """Preset -> colour + size at once; "custom" -> learn (colour + size locked later)."""
+        p = OBJECT_PRESETS.get(name)
+        obj.update(name=name, calib=False, lo=p["hsv"][0] if p else None, hi=p["hsv"][1] if p else None,
+                   d=p["diameter_m"] if p else None)
+    set_object(OBJECT)
+    learn = {"on": OBJECT == "custom", "t0": None, "hue": 0.0, "fracs": []}
     print("The dog WALKS in this script. Clear area, remote in hand, dog standing.")
     if input(f"Type 'yes' to start (DRY_RUN = {DRY_RUN}): ").strip().lower() != "yes":
         sys.exit("Not approved. Nothing was sent.")
@@ -343,7 +401,7 @@ def main():
     blank = np.full((360, 640, 3), 40, np.uint8)
     cv2.putText(blank, "waiting for video...  q = quit", (20, 180), cv2.FONT_HERSHEY_SIMPLEX, 0.8, _WHITE, 2)
     cv2.imshow(_WIN, blank)
-    print(f"Object {OBJECT} ({_OBJ_D * 100:.1f} cm), HSV {lo}..{hi}. Keys: f = follow/pause, c = calibrate, 0 = E-STOP, 1 = RESET, 2 = SIT, t = tilt test, q = quit. "
+    print(f"Object {OBJECT}. Keys: f = follow/pause, c = calibrate, n = next object, 0 = E-STOP, 1 = RESET, 2 = SIT, t = tilt test, q = quit. "
           f"Log: {_LOG_PATH}")
 
     def stop(note):
@@ -385,7 +443,30 @@ def main():
                 seen_n, fps, last_frame = latest["n"], 1.0 / max(now - last_frame, 1e-6), now
                 h, w = img.shape[:2]
                 view = img.copy()
-                ball = find_ball(img, lo, hi)
+                k_dist = obj["d"] / (2 * _TAN_HALF) if obj["d"] else None
+                ball = find_ball(img, obj["lo"], obj["hi"], k_dist / MAX_FOLLOW_M) if k_dist else None
+                if learn["on"]:                                 # "custom": learn a round object in the box
+                    got = learn_in_box(img)
+                    ok_ = got is not None and learn["t0"] is not None and \
+                        abs(got[3] - np.mean(learn["fracs"])) <= LEARN_STABLE * np.mean(learn["fracs"]) and \
+                        min(abs(got[2] - learn["hue"]), 180 - abs(got[2] - learn["hue"])) <= LEARN_HUE_TOL
+                    if got is None:
+                        learn.update(t0=None, fracs=[])
+                    elif not ok_:
+                        learn.update(t0=now, hue=got[2], fracs=[got[3]])
+                    else:
+                        learn["fracs"].append(got[3])
+                    if got is not None:
+                        cv2.circle(view, (int(got[4]), int(got[5])), int(got[6]), _YEL, 2)
+                    if got is not None and learn["t0"] is not None and now - learn["t0"] >= LEARN_HOLD_S:
+                        d = float(np.mean(learn["fracs"])) * 2 * LEARN_DIST_M * _TAN_HALF
+                        obj.update(lo=got[0], hi=got[1], d=d)
+                        learn.update(on=False, t0=None, fracs=[])
+                        state, sit_t, sm, seen_since = "SEATED", now, None, None   # settle, then wake as usual
+                        msg, msg_until = f"LEARNED: {d * 100:.1f} cm, HSV {got[0]}..{got[1]}", now + 6
+                        print(msg + f'\n  preset line: "learned": {{"hsv": ({got[0]}, {got[1]}), '
+                              f'"diameter_m": {d:.3f}}},')
+                        log.writerow([stamp(), "-", "-", msg])
                 if ball:
                     x0, y0, r0, cnt, rnd = ball
                     sm = (x0, y0, r0) if sm is None else tuple(SMOOTH * a + (1 - SMOOTH) * b
@@ -399,7 +480,7 @@ def main():
                     sm, seen_since = None, None
                 x_cmd = z_cmd = 0.0
                 if sm is not None:
-                    offset, dist = (sm[0] - w / 2) / (w / 2), _K_DIST / (2 * sm[2] / w)
+                    offset, dist = (sm[0] - w / 2) / (w / 2), k_dist / (2 * sm[2] / w)
                     x_cmd, z_cmd = command(offset, dist)
                     cv2.putText(view, f"distance ~{dist:.2f} m (go >{STOP_M}, back <{BACK_M})  "
                                 f"size {2 * sm[2] / w:.3f}  round {rnd:.2f}  offset {offset:+.2f}",
@@ -475,8 +556,8 @@ def main():
                             state, sit_t = "SEATED", now
 
                 # overlay: centre box, dead band, state
-                b = int(w * CALIB_BOX / 2)
-                cv2.rectangle(view, (w // 2 - b, h // 2 - b), (w // 2 + b, h // 2 + b), _WHITE, 1)
+                bx0, by0, bx1, by1 = box_of(img)
+                cv2.rectangle(view, (bx0, by0), (bx1, by1), _YEL if learn["on"] else _WHITE, 2 if learn["on"] else 1)
                 for sx in (-1, 1):
                     xx = int(w / 2 + sx * DEAD_X * w / 2)
                     cv2.line(view, (xx, 0), (xx, h), (120, 120, 120), 1)
@@ -485,6 +566,9 @@ def main():
                          "FOLLOW": "LOST - stopped" if lost else motion}[state]
                 col = _YEL if not active else (_GREEN if state == "FOLLOW" and not lost else _RED
                                                if state == "FOLLOW" else _WHITE)
+                if learn["on"]:
+                    held = now - learn["t0"] if learn["t0"] is not None else 0.0
+                    label = f"LEARNING - hold it ~{LEARN_DIST_M * 100:.0f} cm away in the box {held:.1f}/{LEARN_HOLD_S:.1f} s"
                 cv2.putText(view, f"{'' if active else 'PAUSED (f)  '}{label}{'  DRY RUN' if DRY_RUN else ''}",
                             (10, 30),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.9, col, 2)
@@ -497,6 +581,9 @@ def main():
                     led_state = want
                 cv2.putText(view, f"cmd x {x_cmd:+.2f} m/s  z {z_cmd:+.2f} rad/s  tilt {tilt:+.2f} rad   {fps:.0f} fps", (10, 60),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, _WHITE, 2)
+                size = f"{obj['d'] * 100:.1f} cm" if obj["d"] else "learning..."
+                cv2.putText(view, f"OBJECT: {obj['name']} ({size}){'  c-calibrated' if obj['calib'] else ''}   n = next",
+                            (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.6, _YEL, 2)
                 if now < msg_until:
                     cv2.putText(view, msg, (10, h - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.6, _YEL, 2)
                 cv2.imshow(_WIN, view)
@@ -532,10 +619,23 @@ def main():
                     state, rise_t = "RISING", now
                 msg, msg_until = ("ON" if active else "paused"), now + 3
                 log.writerow([stamp(), "-", "-", msg])
-            elif key == ord("c") and img is not None:
-                lo, hi = calibrate(img)
-                msg, msg_until = f"colour set: CUSTOM_HSV = ({lo}, {hi})", now + 6
-                print(msg)
+            elif key == ord("c") and img is not None and not learn["on"]:
+                got = learn_in_box(img)
+                if got is None:
+                    msg, msg_until = "c: no round object found in the box", now + 4
+                else:
+                    obj.update(lo=got[0], hi=got[1], calib=True)
+                    msg, msg_until = f"colour set: {obj['name']} hsv = ({got[0]}, {got[1]})", now + 6
+                    print(msg)
+                log.writerow([stamp(), "-", "-", msg])
+            elif key == ord("n"):
+                stop("object switch")
+                if state not in ("SEATED", "ARMED"):            # sit like at the start (levels first)
+                    posture(SIT_BUTTONS, "sit (object switch)")
+                state, sit_t, sm, seen_since = "SEATED", now, None, None
+                set_object(_OBJECTS[(_OBJECTS.index(obj["name"]) + 1) % len(_OBJECTS)])
+                learn.update(on=obj["name"] == "custom", t0=None, fracs=[])
+                msg, msg_until = f"OBJECT: {obj['name']}", now + 3
                 log.writerow([stamp(), "-", "-", msg])
             elif key in (ord("q"), 27):
                 break
