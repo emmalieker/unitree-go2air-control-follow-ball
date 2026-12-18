@@ -86,10 +86,11 @@ ROBOT_CONNECT  = True           # False = local-camera test, nothing is sent
 DRY_RUN        = False            # True = show commands only; set False to let the dog walk
 
 # --- Object --------------------------------------------------------------------
-OBJECT         = "tennisball"   # a preset below, or "custom" (learn on the fly, see LEARN_*); key n cycles. Repo default: "tennisball"
+OBJECT         = "blueball"   # a preset below, or "custom" (learn on the fly, see LEARN_*); key n cycles. Repo default: "tennisball"
 OBJECT_PRESETS = {              # HSV on OpenCV scale (H 0..179, S/V 0..255); diameter in metres
     "tennisball": {"hsv": ((25, 80, 90), (45, 255, 255)), "diameter_m": 0.067},  # optic yellow, ITF 6.54-6.86 cm
     "basketball": {"hsv": ((5, 120, 70), (20, 255, 255)), "diameter_m": 0.24},    # classic orange, size 7 (~24 cm)
+    "blueball": {"hsv": ((95, 120, 50), (130, 255, 255)), "diameter_m": 0.09},     # blue spiky ball, fist-sized
     # "orangeballdark": {"hsv": ((0, 145, 120), (5, 255, 255)), "diameter_m": 0.054},   # neon orange rubber ball, 17 cm circumference
     # "orangeballlight": {"hsv": ((5, 120, 70), (20, 255, 255)), "diameter_m": 0.054},   # neon orange rubber ball, 17 cm circumference
     # "orangeballdog": {"hsv": ((172, 110, 90), (179, 255, 255)), "diameter_m": 0.054},   # neon orange rubber ball, 17 cm circumference (dog camera)
