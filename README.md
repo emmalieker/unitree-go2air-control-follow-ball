@@ -46,7 +46,8 @@ Seated, seeing the ball for `WAKE_HOLD_S` (1 s) makes it stand up (L2+X) and fol
 | `1` | Reset / Stand up from a fall (L2+X) |
 | `2` | Sit (R1+B); also pauses, `f` resumes |
 | `t` | Tilt test: nose down by `PITCH_DOWN_MAX` for 2 s, then level. If the nose goes **up**, set `PITCH_SIGN = -1` |
-| `c` | Calibrate the colour from a round object inside the centre box (objects outside the box are ignored; size kept) |
+| `l` | Calibrate the colour from a round object inside the centre box (objects outside the box are ignored; size kept) |
+| `c` | Next camera (`CAMERA_SOURCES`: dog/twin camera, laptop camera 0, camera 1); pauses following, `f` resumes |
 | `n` | Next object: cycles through the presets, then `"custom"` (the dog stops and sits; the current object is shown on screen) |
 | `q` / Esc | Quit (sends StopMove first) |
 
@@ -100,7 +101,7 @@ Every command sent is logged with timestamps to `logs/` (git-ignored).
 ## Known limitations
 
 - **Colour only.** Anything of the ball's colour that is round enough and big enough can be taken for the ball. Keep other objects of that colour out of view.
-- **Auto-exposure.** The camera exposure cannot be set over WebRTC as far as we know. Against bright backgrounds a yellow tennis ball can turn white and be lost when the dog stands up. Recalibrating with `c` while the dog stands may help.
+- **Auto-exposure.** The camera exposure cannot be set over WebRTC as far as we know. Against bright backgrounds a yellow tennis ball can turn white and be lost when the dog stands up. Recalibrating with `l` while the dog stands may help.
 - **Distance** is an estimate from apparent size: it depends on `CAMERA_HFOV_DEG` and the ball's real diameter. Check it once with the ball at a measured 1 m.
 
 ## Author

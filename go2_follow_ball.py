@@ -41,16 +41,17 @@ How it works
      (paused with f, or after the e-stop). VUI api 1007; sent even in DRY_RUN.
 
 Object: OBJECT = a key of OBJECT_PRESETS uses its preset colour and size; OBJECT = "custom" learns a new
-object at the start (see 8). Press c with the ball in the centre box to re-measure its colour; the
+object at the start (see 8). Press l with the ball in the centre box to re-measure its colour; the
 range is used at once and printed. Hold the ball at a measured 1 m and compare the distance shown on
 screen to check CAMERA_HFOV_DEG. Learned diameters scale with the hold distance: +-10 cm at 0.55 m
 gives about +-18 % in diameter and in all distances. Red objects (hue near 0/179) may calibrate poorly.
 
 Keys (video window focused)
-  f = start / pause (starts PAUSED; pausing sits)  c = calibrate colour from a round object in the centre box
+  f = start / pause (starts PAUSED; pausing sits)  l = calibrate colour from a round object in the centre box
   n = next object (presets, then "custom" = learn a new one)
   0 = DAMPING (L2+B, soft e-stop, also pauses)   1 = Reset / Stand up from a fall (L2+X)
   2 = Sit (R1+B, also pauses; f resumes)        t = tilt test (nose DOWN by PITCH_DOWN_MAX for 2 s)
+  c = next camera (CAMERA_SOURCES; pauses following)   l = learn colour (was c)
   q / Esc = quit (sends StopMove first)
 
 Video window: mask outline, ball circle, centre box, dead bands, state (PAUSED / FOLLOWING / LOST),
@@ -64,7 +65,10 @@ Colour detection can lock onto any object of the same colour: keep other objects
 Requires: pip install unitree_webrtc_connect opencv-python numpy
 Run:      python3 go2_follow_ball.py
 
-Author: Emma L. D. Lieker, 2026-12-02 (1.7.0: 2026-12-16), Version 1.7.0
+v1.8.0: c switches the camera live (CAMERA_SOURCES); switching pauses following (f resumes).
+        Colour calibration moved from c to l (LEARN_KEY).
+
+Author: Emma L. D. Lieker, 2026-12-02 (1.7.0: 2026-12-16; 1.7.1, 1.7.2: 2026-12-17; 1.8.0: 2026-12-18), Version 1.8.0
 """
 
 # =============================================================================
@@ -75,6 +79,9 @@ ROBOT_IP       = None           # None = auto-discover; or "192.168.x.y"
 SERIAL_NUMBER  = None           # optional, if several robots are on the network
 DISCOVERY_S    = 3
 CAMERA_SOURCE  = "dog"          # "dog" = the dog's front camera; 0 = laptop camera (test only)
+CAMERA_SOURCES = ["dog", 0, 1]  # window key CAMERA_KEY cycles through these ("dog" needs ROBOT_CONNECT)
+CAMERA_KEY     = "c"            # same camera key in every script
+LEARN_KEY      = "l"            # colour calibration from the centre box (was c)
 ROBOT_CONNECT  = True           # False = local-camera test, nothing is sent
 DRY_RUN        = False            # True = show commands only; set False to let the dog walk
 
@@ -83,9 +90,10 @@ OBJECT         = "tennisball"   # a preset below, or "custom" (learn on the fly,
 OBJECT_PRESETS = {              # HSV on OpenCV scale (H 0..179, S/V 0..255); diameter in metres
     "tennisball": {"hsv": ((25, 80, 90), (45, 255, 255)), "diameter_m": 0.067},  # optic yellow, ITF 6.54-6.86 cm
     "basketball": {"hsv": ((5, 120, 70), (20, 255, 255)), "diameter_m": 0.24},    # classic orange, size 7 (~24 cm)
-    "orangeball": {"hsv": ((5, 120, 70), (20, 255, 255)), "diameter_m": 0.3},    # neon orange, (7 cm circumference)
-}
-
+    # "orangeballdark": {"hsv": ((0, 145, 120), (5, 255, 255)), "diameter_m": 0.054},   # neon orange rubber ball, 17 cm circumference
+    # "orangeballlight": {"hsv": ((5, 120, 70), (20, 255, 255)), "diameter_m": 0.054},   # neon orange rubber ball, 17 cm circumference
+    # "orangeballdog": {"hsv": ((172, 110, 90), (179, 255, 255)), "diameter_m": 0.054},   # neon orange rubber ball, 17 cm circumference (dog camera)
+    }
 # Custom Object Settings
 LEARN_BOX      = 0.35           # centre box (fraction of image width): c and "custom" look only inside it
 LEARN_DIST_M   = 0.55           # "custom": hold the object this far from the lens (arm's length)
@@ -173,6 +181,18 @@ import threading
 from datetime import datetime
 
 import cv2
+
+_WIN_RECT = os.environ.get("GO2_WIN_RECT")   # demo launcher: "x,y,w,h" (screen points) for this script's window
+if _WIN_RECT:   # every frame is letterboxed to the slot, so the window opens at exactly that size (no refit)
+    _WX, _WY, _WW, _WH = map(int, _WIN_RECT.split(",")); _WH = max(_WH - 28, 100)   # 28 pt title bar
+    _imshow0, _placed = cv2.imshow, set()
+    def _imshow_fit(name, img):
+        ih, iw = img.shape[:2]; s = min(_WW / iw, _WH / ih)
+        img = cv2.resize(img, (max(1, int(iw * s)), max(1, int(ih * s))))
+        py, px = _WH - img.shape[0], _WW - img.shape[1]
+        _imshow0(name, cv2.copyMakeBorder(img, py // 2, py - py // 2, px // 2, px - px // 2, cv2.BORDER_CONSTANT, value=0))
+        if name not in _placed: _placed.add(name); cv2.moveWindow(name, _WX, _WY)
+    cv2.imshow = _imshow_fit
 import numpy as np
 from unitree_webrtc_connect import UnitreeWebRTCConnection, WebRTCConnectionMethod, discover_ip_sn
 
@@ -327,11 +347,13 @@ def main():
     threading.Thread(target=loop.run_forever, daemon=True).start()
     latest = {"img": None, "n": 0}
     conn = cap = None
+    cam = {"src": CAMERA_SOURCE}                           # the camera in use (CAMERA_KEY switches it)
 
     async def on_track(track):
         while True:
             frame = await track.recv()
-            latest["img"], latest["n"] = frame.to_ndarray(format="bgr24"), latest["n"] + 1
+            if cam["src"] == "dog":                        # dog video arrives always; used only when selected
+                latest["img"], latest["n"] = frame.to_ndarray(format="bgr24"), latest["n"] + 1
 
     if ROBOT_CONNECT:
         ip = resolve_ip()
@@ -340,7 +362,7 @@ def main():
 
         async def setup():
             await conn.connect()
-            if _DOG_CAM:
+            if _DOG_CAM or "dog" in CAMERA_SOURCES:
                 conn.video.add_track_callback(on_track)
                 conn.video.switchVideoChannel(True)
         asyncio.run_coroutine_threadsafe(setup(), loop).result(timeout=30)
@@ -401,7 +423,7 @@ def main():
     blank = np.full((360, 640, 3), 40, np.uint8)
     cv2.putText(blank, "waiting for video...  q = quit", (20, 180), cv2.FONT_HERSHEY_SIMPLEX, 0.8, _WHITE, 2)
     cv2.imshow(_WIN, blank)
-    print(f"Object {OBJECT}. Keys: f = follow/pause, c = calibrate, n = next object, 0 = E-STOP, 1 = RESET, 2 = SIT, t = tilt test, q = quit. "
+    print(f"Object {OBJECT}. Keys: f = follow/pause, l = learn colour, c = next camera, n = next object, 0 = E-STOP, 1 = RESET, 2 = SIT, t = tilt test, q = quit. "
           f"Log: {_LOG_PATH}")
 
     def stop(note):
@@ -619,15 +641,35 @@ def main():
                     state, rise_t = "RISING", now
                 msg, msg_until = ("ON" if active else "paused"), now + 3
                 log.writerow([stamp(), "-", "-", msg])
-            elif key == ord("c") and img is not None and not learn["on"]:
+            elif key == ord(LEARN_KEY) and img is not None and not learn["on"]:
                 got = learn_in_box(img)
                 if got is None:
-                    msg, msg_until = "c: no round object found in the box", now + 4
+                    msg, msg_until = "l: no round object found in the box", now + 4
                 else:
                     obj.update(lo=got[0], hi=got[1], calib=True)
                     msg, msg_until = f"colour set: {obj['name']} hsv = ({got[0]}, {got[1]})", now + 6
                     print(msg)
                 log.writerow([stamp(), "-", "-", msg])
+            elif key == ord(CAMERA_KEY):
+                active = False                             # a new view must not steer the dog unasked
+                stop("camera switch")
+                srcs = [x for x in CAMERA_SOURCES if x != "dog" or conn is not None] or [cam["src"]]
+                nxt = srcs[(srcs.index(cam["src"]) + 1) % len(srcs)] if cam["src"] in srcs else srcs[0]
+                if cap is not None:
+                    cap.release()
+                    cap = None
+                if nxt != "dog":
+                    cap = cv2.VideoCapture(nxt)
+                    if not cap.isOpened():
+                        cap.release()
+                        cap = None
+                cam["src"] = nxt
+                latest["img"] = None                       # no stale frame from the old camera
+                msg = (f"camera: {nxt} (paused, f resumes)" if nxt == "dog" or cap is not None
+                       else f"camera {nxt} could not be opened (press {CAMERA_KEY} again)")
+                msg_until = now + 4
+                log.writerow([stamp(), "-", "-", msg])
+                print(msg)
             elif key == ord("n"):
                 stop("object switch")
                 if state not in ("SEATED", "ARMED"):            # sit like at the start (levels first)

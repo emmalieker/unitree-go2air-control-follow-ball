@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: "Lieker"
     given-names: "Emma L. D."
-version: 1.7.0
+version: 1.7.2
 date-released: 2026-12-16
 license: MIT
 keywords:
